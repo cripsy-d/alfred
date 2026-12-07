@@ -40,7 +40,7 @@ Say “Hey Jarvis” to wake Alfred. Say “goodbye Alfred” or press Ctrl+C to
 
 Optional environment variables:
 
-- `GEMINI_MODEL` changes the Gemini model (default: `gemini-2.5-flash`).
+- `GEMINI_MODEL` changes the Gemini model (default: `gemini-3.5-flash-lite`).
 - `ALFRED_VOICE` changes the Edge TTS voice (default: `en-GB-RyanNeural`).
 - `ALFRED_WHISPER_MODEL` changes the local Whisper model (default: `tiny.en`).
 - `ALFRED_WAKE_WORD` changes the OpenWakeWord model (default: `hey_jarvis`).

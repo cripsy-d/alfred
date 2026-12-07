@@ -1,10 +1,10 @@
-"""Gemini-backed conversation layer for Alfred."""
+"""Gemini Interactions API conversation layer for Alfred."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from tools import (
     create_folder,
@@ -37,56 +37,163 @@ Use the provided tools when asked to inspect the system, launch applications, or
 manage files. Never claim a tool action succeeded unless its result confirms it.
 """.strip()
 
-_TOOL_FUNCTIONS = [
-    get_system_status,
-    open_application,
-    search_files,
-    create_folder,
-    move_file,
+_TOOL_FUNCTIONS: dict[str, Callable[..., str]] = {
+    "get_system_status": get_system_status,
+    "open_application": open_application,
+    "search_files": search_files,
+    "create_folder": create_folder,
+    "move_file": move_file,
+}
+
+# Interactions uses explicit JSON Schema declarations for client-side functions.
+_TOOLS = [
+    {
+        "type": "function",
+        "name": "get_system_status",
+        "description": "Check CPU, memory, and battery status.",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "type": "function",
+        "name": "open_application",
+        "description": "Open a desktop application by name.",
+        "parameters": {
+            "type": "object",
+            "properties": {"app_name": {"type": "string", "description": "Application name, such as browser, notepad, code, or calculator."}},
+            "required": ["app_name"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "search_files",
+        "description": "Search file names under Desktop, Documents, or Downloads.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "description": "Text to find in file names."},
+                "folder": {"type": "string", "enum": ["Desktop", "Documents", "Downloads"], "description": "Folder to search; defaults to Desktop."},
+            },
+            "required": ["keyword"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "create_folder",
+        "description": "Create a folder inside Desktop, Documents, or Downloads.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "folder_name": {"type": "string", "description": "Simple folder name, without a path."},
+                "location": {"type": "string", "enum": ["Desktop", "Documents", "Downloads"], "description": "Parent folder; defaults to Desktop."},
+            },
+            "required": ["folder_name"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "move_file",
+        "description": "Move a file from Desktop, Documents, or Downloads to one of those folders.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "source_path": {"type": "string", "description": "Full path of the source file."},
+                "destination_folder": {"type": "string", "enum": ["Desktop", "Documents", "Downloads"]},
+            },
+            "required": ["source_path", "destination_folder"],
+        },
+    },
 ]
+
 _client: Any = None
-_chat: Any = None
-_chat_error: str | None = None
+_previous_interaction_id: str | None = None
+_client_error: str | None = None
 
 
-def _get_chat() -> Any:
-    global _client, _chat, _chat_error
-    if _chat is not None:
-        return _chat
-    if _chat_error:
-        raise RuntimeError(_chat_error)
+def _get_client() -> Any:
+    global _client, _client_error
+    if _client is not None:
+        return _client
+    if _client_error:
+        raise RuntimeError(_client_error)
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key or api_key == "..." or api_key.lower() in {"your_api_key", "your_gemini_api_key"}:
-        _chat_error = "GEMINI_API_KEY is not configured. Add your Gemini API key to the GEMINI_API_KEY entry in .env."
-        raise RuntimeError(_chat_error)
+        _client_error = "GEMINI_API_KEY is not configured. Add your Gemini API key to .env."
+        raise RuntimeError(_client_error)
 
     try:
         from google import genai
-        from google.genai import types
 
         _client = genai.Client(api_key=api_key)
-        _chat = _client.chats.create(
-            model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
-            config=types.GenerateContentConfig(
-                system_instruction=ALFRED_PROMPT,
-                tools=_TOOL_FUNCTIONS,
-                temperature=0.5,
-            ),
-        )
-        return _chat
+        return _client
     except Exception as exc:
-        _chat_error = f"Could not initialize Gemini: {exc}"
-        raise RuntimeError(_chat_error) from exc
+        _client_error = f"Could not initialize Gemini: {exc}"
+        raise RuntimeError(_client_error) from exc
+
+
+def _execute_tool(name: str, arguments: Any) -> str:
+    """Run only one of Alfred's locally registered, constrained functions."""
+    function = _TOOL_FUNCTIONS.get(name)
+    if function is None:
+        return f"Tool {name!r} is not available."
+    if not isinstance(arguments, dict):
+        return "The tool arguments were invalid."
+    try:
+        result = function(**arguments)
+        return str(result)
+    except Exception as exc:
+        return f"Tool failed: {exc}"
 
 
 def ask_alfred(user_text: str) -> str:
-    """Send a user message to Gemini and return a spoken-friendly response."""
+    """Send a message to Gemini, execute requested local tools, and return speech text."""
+    global _previous_interaction_id
     if not user_text or not user_text.strip():
         return "I didn't quite catch that, Sir."
+
     try:
-        response = _get_chat().send_message(user_text.strip())
-        answer = getattr(response, "text", None)
+        client = _get_client()
+        model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+        interaction_input: Any = user_text.strip()
+        interaction = None
+
+        # Function calls are returned as steps; send their results back so Gemini
+        # can produce a natural-language confirmation for the user.
+        for _ in range(5):
+            request: dict[str, Any] = {
+                "model": model,
+                "input": interaction_input,
+                "system_instruction": ALFRED_PROMPT,
+                "tools": _TOOLS,
+            }
+            if _previous_interaction_id:
+                request["previous_interaction_id"] = _previous_interaction_id
+            interaction = client.interactions.create(**request)
+            function_results = []
+            for step in interaction.steps or []:
+                if step.type == "function_call":
+                    function_results.append(
+                        {
+                            "type": "function_result",
+                            "name": step.name,
+                            "call_id": step.id,
+                            "result": [{
+                                "type": "text",
+                                "text": _execute_tool(step.name, step.arguments),
+                            }],
+                        }
+                    )
+            if not function_results:
+                break
+            _previous_interaction_id = interaction.id
+            interaction_input = function_results
+        else:
+            return "I couldn’t complete that tool request, Sir. Please try a simpler instruction."
+
+        if interaction is None:
+            return "I’m afraid I couldn’t form a reply just then, Sir. Please try again."
+        _previous_interaction_id = interaction.id
+        answer = getattr(interaction, "output_text", None)
         if answer and answer.strip():
             return answer.strip()
         return "I’m afraid I couldn’t form a reply just then, Sir. Please try again."
