@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import argparse
 from pathlib import Path
 
 SAMPLE_RATE = 16000
@@ -56,9 +57,14 @@ def run_assistant() -> None:
         import sounddevice as sd
         from brain import ask_alfred
         from voice import record_until_silence, speak, transcribe_audio
+        from speaker_verification import has_voice_profile, verify_voice
     except ImportError as exc:
         print(f"A required package is missing: {exc}", file=sys.stderr)
         raise
+
+    if not has_voice_profile():
+        print("Local voice verification is not set up. Run `py main.py --enroll-voice` once before using voice commands.")
+        return
 
     try:
         model = _load_wake_word_model()
@@ -90,6 +96,17 @@ def run_assistant() -> None:
                 continue
 
             print(f"You: {user_text}")
+            try:
+                voice_matches, score, threshold = verify_voice(audio)
+            except Exception as exc:
+                print(f"Could not verify the speaker: {exc}")
+                speak("I could not verify the voice, so I have ignored that command.")
+                continue
+            if not voice_matches:
+                print(f"Voice did not match the enrolled profile (score {score:.2f}, threshold {threshold:.2f}); command ignored.")
+                speak("I cannot verify that voice, so I have ignored the command.")
+                continue
+
             if any(phrase in user_text.casefold() for phrase in EXIT_PHRASES):
                 speak("Very well, Sir. I shall be here if you require anything.")
                 break
@@ -105,4 +122,22 @@ def run_assistant() -> None:
 
 
 if __name__ == "__main__":
-    run_assistant()
+    parser = argparse.ArgumentParser(description="Alfred local voice assistant")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--enroll-voice", action="store_true", help="record five samples to create your local voice profile")
+    actions.add_argument("--remove-voice-profile", action="store_true", help="delete your local voice profile")
+    actions.add_argument("--voice-status", action="store_true", help="show whether a local voice profile is enrolled")
+    args = parser.parse_args()
+
+    if args.enroll_voice:
+        from voice import record_until_silence
+        from speaker_verification import enroll_voice
+        enroll_voice(record_until_silence)
+    elif args.remove_voice_profile:
+        from speaker_verification import remove_voice_profile
+        print("Voice profile deleted." if remove_voice_profile() else "No voice profile was found.")
+    elif args.voice_status:
+        from speaker_verification import voice_profile_status
+        print(voice_profile_status())
+    else:
+        run_assistant()
