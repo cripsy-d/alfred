@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 SAMPLE_RATE = 16000
 CHUNK_SIZE = 1280  # OpenWakeWord expects 80 ms frames at 16 kHz.
-WAKE_WORD_MODEL = os.environ.get("ALFRED_WAKE_WORD", "hey_jarvis")
+DEFAULT_WAKE_WORD_MODEL = Path(__file__).resolve().parent / "models" / "hey_alfred.onnx"
+WAKE_WORD_MODEL = os.environ.get("ALFRED_WAKE_WORD", str(DEFAULT_WAKE_WORD_MODEL))
+WAKE_WORD_KEY = Path(WAKE_WORD_MODEL).stem if Path(WAKE_WORD_MODEL).suffix else WAKE_WORD_MODEL
 EXIT_PHRASES = ("go to sleep", "shut down assistant", "goodbye alfred", "exit assistant")
 
 
@@ -39,7 +42,7 @@ def _wait_for_wake_word(model) -> bool:
                     print("Microphone buffer overflow while waiting for wake word.")
                 audio_data = np.asarray(audio_chunk, dtype=np.int16).reshape(-1)
                 prediction = model.predict(audio_data)
-                if float(prediction.get(WAKE_WORD_MODEL, 0.0)) > float(os.environ.get("ALFRED_WAKE_THRESHOLD", "0.5")):
+                if float(prediction.get(WAKE_WORD_KEY, 0.0)) > float(os.environ.get("ALFRED_WAKE_THRESHOLD", "0.7")):
                     print("Wake word detected.")
                     return True
     except KeyboardInterrupt:
@@ -70,7 +73,7 @@ def run_assistant() -> None:
 
     try:
         while True:
-            print("\n[Standby] Say 'Hey Jarvis' to wake Alfred, or press Ctrl+C to exit.")
+            print("\n[Standby] Say 'Hey Alfred' to wake Alfred, or press Ctrl+C to exit.")
             if not _wait_for_wake_word(model):
                 break
             speak("Yes, Sir?")

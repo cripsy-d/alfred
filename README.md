@@ -4,7 +4,7 @@ Alfred is a Windows desktop voice assistant with local wake-word detection and s
 
 ## Features
 
-- Wake-word detection with OpenWakeWord.
+- Local “Hey Alfred” wake-word detection with a custom OpenWakeWord ONNX model.
 - Local speech-to-text with faster-whisper on the CPU.
 - Gemini conversation and function calling for desktop and file tools.
 - Speech output with Edge TTS and pygame.
@@ -32,9 +32,9 @@ Alfred is a Windows desktop voice assistant with local wake-word detection and s
    py main.py
    ```
 
-On first launch, OpenWakeWord may download its pre-trained models. Alfred needs a working microphone and speaker. Gemini and Edge TTS need an internet connection; microphone capture and transcription run locally.
+On first launch, OpenWakeWord may download its shared audio feature models. Alfred needs a working microphone and speaker. Gemini and Edge TTS need an internet connection; microphone capture, wake-word detection, and transcription run locally.
 
-Say “Hey Jarvis” to wake Alfred. Say “goodbye Alfred” or press Ctrl+C to exit.
+Say “Hey Alfred” to wake Alfred. Say “goodbye Alfred” or press Ctrl+C to exit.
 
 ## Configuration
 
@@ -43,8 +43,10 @@ Optional environment variables:
 - `GEMINI_MODEL` changes the Gemini model (default: `gemini-3.5-flash-lite`).
 - `ALFRED_VOICE` changes the Edge TTS voice (default: `en-GB-RyanNeural`).
 - `ALFRED_WHISPER_MODEL` changes the local Whisper model (default: `tiny.en`).
-- `ALFRED_WAKE_WORD` changes the OpenWakeWord model (default: `hey_jarvis`).
-- `ALFRED_WAKE_THRESHOLD` changes wake sensitivity (default: `0.5`).
+- `ALFRED_WAKE_WORD` changes the wake model. By default Alfred loads `models/hey_alfred.onnx`; you can set this to a supported built-in model name or another compatible ONNX model path.
+- `ALFRED_WAKE_THRESHOLD` changes wake sensitivity (default: `0.7`).
+
+The bundled custom model comes from [AdityaManojA/ALFRED-MK](https://github.com/AdityaManojA/ALFRED-MK) and is attributed under that project's CC BY-NC 4.0 license; see [models/README.md](models/README.md). The model's authors describe it as a “Hey Alfred” detector. Its accuracy has not been independently evaluated with Alfred's microphone and room, so adjust the threshold if it misses the phrase or wakes too often.
 
 ## Privacy
 
